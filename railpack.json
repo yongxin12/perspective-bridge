@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.railpack.com",
   "deploy": {
-    "startCommand": "poetry run python mcp_server/server.py"
+    "startCommand": "python mcp_server/server.py"
   }
 }
