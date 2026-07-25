@@ -31,7 +31,10 @@ import os
 try:  # optional: load a local .env for convenience (Railway injects env directly)
     from dotenv import load_dotenv
 
-    load_dotenv(os.environ.get("PERSPECTIVE_BRIDGE_ENV_FILE", ".env"))
+    # Default to the .env next to this file, so stdio launches from any cwd
+    # (e.g. Claude Code) still find it. Override with PERSPECTIVE_BRIDGE_ENV_FILE.
+    _env_default = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    load_dotenv(os.environ.get("PERSPECTIVE_BRIDGE_ENV_FILE", _env_default))
 except Exception:  # noqa: BLE001 - dotenv is optional; never fail startup on it
     pass
 
@@ -56,7 +59,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 # api/providers.py and set PERSPECTIVE_BRIDGE_PROVIDER=anthropic — no caller change.
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 
-_DEFAULT_MODEL = {"openai": "gpt-4.1-mini", "deepseek": "deepseek-chat"}
+_DEFAULT_MODEL = {"openai": "gpt-4.1-mini", "deepseek": "deepseek-v4-flash"}
 
 
 def resolve_provider() -> str:
