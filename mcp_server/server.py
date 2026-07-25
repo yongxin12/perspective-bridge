@@ -30,6 +30,7 @@ from api.schema import (
     TranscriptSegment,
 )
 from api.server import analyze
+from api.transcript import resolve_segments
 
 # --- MCP surface (tools) -------------------------------------------------
 mcp = FastMCP(config.AGENT_NAME, host=config.HOST, port=config.PORT)
@@ -37,7 +38,9 @@ mcp = FastMCP(config.AGENT_NAME, host=config.HOST, port=config.PORT)
 
 @mcp.tool()
 def analyze_perspective_bridge(
-    transcript: list[TranscriptSegment],
+    transcript: Optional[list[TranscriptSegment]] = None,
+    transcriptText: Optional[str] = None,
+    transcriptPath: Optional[str] = None,
     meetingContext: Optional[str] = None,
     speakerProfiles: Optional[list[SpeakerProfile]] = None,
     outputLanguage: str = "zh-CN",
@@ -45,10 +48,21 @@ def analyze_perspective_bridge(
 ) -> PerspectiveBridgeResult:
     """Analyze a speaker-labeled meeting transcript, identify perspective
     mismatches, and generate neutral scripts that help each speaker understand
-    the other. Requires at least two distinct speakers."""
+    the other. Requires at least two distinct speakers.
+
+    Provide the transcript ONE of three ways (prefer path/text for long meetings
+    so you don't inline the whole thing into the tool call):
+      • transcriptPath — path to a transcript file; the server reads + parses it
+        (local stdio only — the server must be able to see the path). BEST for
+        long meetings.
+      • transcriptText — raw transcript text (speaker line + utterance, blank-line
+        separated, or "Speaker: text"); parsed server-side.
+      • transcript — an already-structured [{speaker, text}] array.
+    """
+    segments = resolve_segments(transcript, transcriptText, transcriptPath)
     return analyze(
         AnalyzeInput(
-            transcript=transcript,
+            transcript=segments,
             meetingContext=meetingContext,
             speakerProfiles=speakerProfiles,
             outputLanguage=outputLanguage,

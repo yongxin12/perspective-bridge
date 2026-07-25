@@ -92,3 +92,35 @@ def test_mcp_tool_delegates_to_api():
 def test_http_app_builds_without_opening_transport():
     app = build_http_app()
     assert app is not None
+
+
+def test_parse_transcript_text_speaker_per_line():
+    from api.transcript import parse_transcript_text
+
+    text = "Transcript:\n\n甲\n我担心方向。\n\n乙\n我担心进度。\n"
+    segs = parse_transcript_text(text)
+    assert [s.speaker for s in segs] == ["甲", "乙"]
+    assert segs[0].text == "我担心方向。"
+
+
+def test_parse_transcript_text_inline_colon():
+    from api.transcript import parse_transcript_text
+
+    segs = parse_transcript_text("甲：我担心方向。\n\n乙: 我担心进度。")
+    assert [s.speaker for s in segs] == ["甲", "乙"]
+
+
+def test_resolve_segments_requires_one_input():
+    from api.transcript import resolve_segments
+
+    with pytest.raises(ValueError):
+        resolve_segments(None, None, None)
+
+
+def test_resolve_segments_reads_path(tmp_path):
+    from api.transcript import resolve_segments
+
+    f = tmp_path / "t.txt"
+    f.write_text("甲\n我担心方向。\n\n乙\n我担心进度。\n", encoding="utf-8")
+    segs = resolve_segments(None, None, str(f))
+    assert {s.speaker for s in segs} == {"甲", "乙"}

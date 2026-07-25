@@ -60,12 +60,19 @@ class DeepSeekProvider:
                 {"role": "user", "content": build_user_prompt(data)},
             ],
             response_format={"type": "json_object"},
-            max_tokens=4096,  # DeepSeek docs: set max_tokens so JSON isn't truncated
+            max_tokens=config.DEEPSEEK_MAX_TOKENS,  # too small truncates the JSON
         )
         content = completion.choices[0].message.content
         if not content:
             raise RuntimeError("DeepSeek returned empty content (json_object mode).")
-        return json.loads(content)
+        try:
+            return json.loads(content)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(
+                "DeepSeek output was not valid JSON (likely truncated at "
+                f"max_tokens={config.DEEPSEEK_MAX_TOKENS}). Try detailLevel='brief', "
+                f"a shorter/focused transcript, or raise DEEPSEEK_MAX_TOKENS. ({error})"
+            ) from error
 
 
 # --- openai (strict structured outputs) ----------------------------------

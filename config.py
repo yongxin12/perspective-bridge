@@ -81,3 +81,7 @@ def resolve_model(provider: str | None = None) -> str:
 # Snapshot for display / health endpoint (runtime code uses the functions above).
 PROVIDER = resolve_provider()
 MODEL = resolve_model(PROVIDER)
+
+# Max output tokens for the LLM. Big meetings need a big JSON answer; too small
+# truncates it into invalid JSON. Bump via env for very long transcripts.
+DEEPSEEK_MAX_TOKENS = int(os.environ.get("DEEPSEEK_MAX_TOKENS", "8192"))
