@@ -79,7 +79,8 @@ claude mcp add perspective-bridge -- poetry -C "$(pwd)" run python "$(pwd)/mcp_s
 | `safetyNotes[]` / `qualityNotes[]` | 安全与质量提示 |
 | `confidence` | 0–1 整体置信度 |
 
-> 护栏：所有 `evidenceQuotes` 必须逐字出现在原文；否则会在 `qualityNotes` 标注。这防止模型编造证据。
+> 护栏：所有 `evidenceQuotes` 都会回原文核对。比对忽略标点、空白和大小写（模型改标点是常态，`对吧？` 和 `对吧` 算同一句），
+> 但**改写过的引用会被直接删掉**，并在 `qualityNotes` 说明删了几条。你看到的每一句引文都能在原文里找到。
 
 ## 4. 使用示例
 
@@ -120,6 +121,8 @@ curl -X POST https://perspective-bridge-production.up.railway.app/api/analyze \
 
 - 少于 2 个说话人 → 校验报错「Transcript must include at least two speakers.」
 - transcript 过短 → 低置信度 + `qualityNotes` 提示。
+- 输出被模型截断 / 返回空 → **自动重试一次**（第二次会要求更紧凑的结果）。仍失败才报错，且错误信息直接写明是撞了输出预算、以及该调哪个旋钮，不会伪装成「JSON 解析失败」。
+- 会议很长时：正文长度基本恒定（实测约 1400–2700 tokens，不随 transcript 变长），所以**不会因为输入太长而失败**；但议题一多，每个议题分到的篇幅就会变薄。想要每个议题都分析透，按议题分几次调用比一次性丢进来效果好。
 - 含辱骂/威胁/自伤 → 仍转译观点但不美化伤害性表达，必要时在 `safetyNotes` 建议暂停对话。
 - 不输出操控/施压/心理诊断/裁判式话术。
 - ⚠️ **公网端点默认无鉴权**：任何拿到 URL 的人都能调用（并消耗配置的 LLM 额度）。接入真实敏感数据前需加鉴权。

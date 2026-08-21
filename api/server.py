@@ -4,10 +4,11 @@ Orchestration ported from the original TS (src/analyzer.ts):
   1. validate input (>=2 distinct speakers)
   2. call the LLM provider (mock | openai)
   3. validate output against the schema
-  4. evidence check: every evidenceQuote must appear verbatim in the transcript
+  4. evidence check: every evidenceQuote must trace back to the transcript
 """
 from __future__ import annotations
 
+import unicodedata
 from typing import Optional
 
 from api.providers import PerspectiveBridgeProvider, create_provider_from_environment
@@ -37,13 +38,13 @@ def analyze(
     for sa in output.speakerAnalyses:
         sa.inferenceConfidence = _clamp01(sa.inferenceConfidence)
 
-    transcript_text = "\n".join(seg.text for seg in data.transcript)
-    invalid = [q for q in _collect_evidence_quotes(output) if q not in transcript_text]
-    if invalid:
-        preview = " | ".join(invalid[:3])
+    dropped = _drop_unsourced_quotes(output, data)
+    if dropped:
+        preview = " | ".join(dropped[:3])
+        more = f"（另有 {len(dropped) - 3} 条）" if len(dropped) > 3 else ""
         output.qualityNotes = [
             *output.qualityNotes,
-            f"Some evidence quotes were not found verbatim in the transcript: {preview}",
+            f"已移除 {len(dropped)} 条无法在原文中定位的引用（模型改写了原话）：{preview}{more}",
         ]
     return output
 
@@ -53,13 +54,45 @@ def analyze_dict(payload: dict) -> dict:
     return analyze(AnalyzeInput.model_validate(payload)).model_dump()
 
 
-def _collect_evidence_quotes(output: PerspectiveBridgeResult) -> list[str]:
-    quotes: list[str] = []
+def _drop_unsourced_quotes(
+    output: PerspectiveBridgeResult, data: AnalyzeInput
+) -> list[str]:
+    """Remove every evidenceQuote that can't be traced back to the transcript.
+
+    Comparison is normalized (punctuation + whitespace + case folded away) because
+    models reliably re-punctuate speech: "对吧？" vs "对吧". A strict `in` check
+    flagged most real quotes as fake, which trained readers to ignore the warning.
+    What survives normalization but still doesn't match IS a rewrite, and gets
+    dropped rather than shown — an unverifiable quote is worse than no quote.
+    """
+    haystack = _normalize("\n".join(seg.text for seg in data.transcript))
+    dropped: list[str] = []
+
+    def keep(quotes: list[str]) -> list[str]:
+        kept = []
+        for q in quotes:
+            if not q:
+                continue
+            if _normalize(q) in haystack:
+                kept.append(q)
+            else:
+                dropped.append(q)
+        return kept
+
     for sa in output.speakerAnalyses:
-        quotes.extend(sa.evidenceQuotes)
+        sa.evidenceQuotes = keep(sa.evidenceQuotes)
     for m in output.misalignments:
-        quotes.extend(m.evidenceQuotes)
-    return [q for q in quotes if q]
+        m.evidenceQuotes = keep(m.evidenceQuotes)
+    return dropped
+
+
+def _normalize(text: str) -> str:
+    """Fold away everything a model can change without changing the quote."""
+    return "".join(
+        ch.lower()
+        for ch in text
+        if not ch.isspace() and not unicodedata.category(ch).startswith("P")
+    )
 
 
 def _clamp01(value: float) -> float:
