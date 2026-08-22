@@ -33,6 +33,19 @@ class MockProvider:
 
 
 # --- deepseek (OpenAI-compatible endpoint, JSON mode) --------------------
+# The JSON answer and the model's private reasoning share ONE token budget, and
+# the reasoning part swings run to run (measured 23-8028 tokens on identical
+# input). A budget that only just fits therefore fails at random rather than
+# consistently. Two defenses, both here:
+#   1. a budget with real headroom            (config.DEEPSEEK_MAX_TOKENS)
+#   2. retry once, asking for a tighter answer (config.LLM_MAX_ATTEMPTS)
+_COMPACT_HINT = (
+    "\n\n重要：上一次回答因为太长被截断了。这次请给出更紧凑的 JSON："
+    "misalignments 最多 3 条，bridges 最多 2 条，每条 evidenceQuotes 最多 2 句，"
+    "描述性字段各控制在 2 句以内。内容可以少，但 JSON 必须完整闭合。"
+)
+
+
 class DeepSeekProvider:
     def __init__(self) -> None:
         from openai import OpenAI  # SDK reused with a DeepSeek base_url
@@ -53,26 +66,58 @@ class DeepSeekProvider:
             "不要输出任何多余文字、解释或 Markdown 代码块。\nJSON schema:\n"
             + schema
         )
+        user = build_user_prompt(data)
+
+        attempts = config.LLM_MAX_ATTEMPTS
+        last_failure = "unknown error"
+        for attempt in range(1, attempts + 1):
+            prompt = user if attempt == 1 else user + _COMPACT_HINT
+            try:
+                content, truncated = self._call(system, prompt)
+            except Exception as error:  # noqa: BLE001 - network/API errors are retryable
+                last_failure = f"API call failed: {error}"
+                continue
+
+            if truncated:
+                last_failure = (
+                    f"the answer hit the {config.DEEPSEEK_MAX_TOKENS}-token output budget "
+                    "and was cut off mid-JSON"
+                )
+                continue
+            if not content:
+                last_failure = "the model returned empty content (json_object mode)"
+                continue
+            try:
+                return json.loads(content)
+            except json.JSONDecodeError as error:
+                last_failure = f"the model returned text that is not valid JSON ({error})"
+
+        raise RuntimeError(
+            f"DeepSeek analysis failed after {attempts} attempt(s): {last_failure}. "
+            "If this repeats, raise DEEPSEEK_MAX_TOKENS, set DEEPSEEK_REASONING=off, "
+            "or analyze the meeting one topic at a time."
+        )
+
+    def _call(self, system: str, user: str) -> tuple[str, bool]:
+        """One completion. Returns (content, was_truncated)."""
+        kwargs: dict = {}
+        if config.DEEPSEEK_REASONING == "off":
+            # Frees the whole budget for the answer and cuts latency ~3x.
+            kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
         completion = self._client.chat.completions.create(
             model=self._model,
             messages=[
                 {"role": "system", "content": system},
-                {"role": "user", "content": build_user_prompt(data)},
+                {"role": "user", "content": user},
             ],
             response_format={"type": "json_object"},
-            max_tokens=config.DEEPSEEK_MAX_TOKENS,  # too small truncates the JSON
+            max_tokens=config.DEEPSEEK_MAX_TOKENS,
+            **kwargs,
         )
-        content = completion.choices[0].message.content
-        if not content:
-            raise RuntimeError("DeepSeek returned empty content (json_object mode).")
-        try:
-            return json.loads(content)
-        except json.JSONDecodeError as error:
-            raise RuntimeError(
-                "DeepSeek output was not valid JSON (likely truncated at "
-                f"max_tokens={config.DEEPSEEK_MAX_TOKENS}). Try detailLevel='brief', "
-                f"a shorter/focused transcript, or raise DEEPSEEK_MAX_TOKENS. ({error})"
-            ) from error
+        choice = completion.choices[0]
+        # finish_reason tells us truncation directly — without it a cut-off answer
+        # surfaces as a confusing "invalid JSON" error that hides the real cause.
+        return (choice.message.content or ""), choice.finish_reason == "length"
 
 
 # --- openai (strict structured outputs) ----------------------------------

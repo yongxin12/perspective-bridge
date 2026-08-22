@@ -124,3 +124,117 @@ def test_resolve_segments_reads_path(tmp_path):
     f.write_text("甲\n我担心方向。\n\n乙\n我担心进度。\n", encoding="utf-8")
     segs = resolve_segments(None, None, str(f))
     assert {s.speaker for s in segs} == {"甲", "乙"}
+
+
+# --- output-budget resilience (the "it fails a few times before it works" bug) ---
+# The JSON answer and the model's private reasoning share one token budget, and
+# reasoning size swings run to run — so a too-tight budget failed at random.
+def _fake_completion(content: str, finish_reason: str = "stop"):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content=content), finish_reason=finish_reason)]
+    )
+
+
+class _RecordingClient:
+    """Stands in for the OpenAI SDK client: replays scripted responses, records calls."""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.calls = []
+        outer = self
+
+        class _Completions:
+            def create(self, **kwargs):
+                outer.calls.append(kwargs)
+                return outer._responses.pop(0)
+
+        self.chat = type("_Chat", (), {"completions": _Completions()})()
+
+
+def _deepseek_with(monkeypatch, responses):
+    monkeypatch.setenv("PERSPECTIVE_BRIDGE_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-dummy-for-wiring-test")
+    provider = DeepSeekProvider()
+    client = _RecordingClient(responses)
+    provider._client = client
+    return provider, client
+
+
+def test_output_budget_has_headroom_over_worst_observed_run():
+    # Worst measured run spent ~8k tokens on reasoning alone before writing any JSON.
+    assert config.DEEPSEEK_MAX_TOKENS >= 32768
+    assert config.LLM_MAX_ATTEMPTS >= 2
+
+
+def test_retries_and_asks_for_a_tighter_answer_after_truncation(monkeypatch):
+    good = '{"ok": true}'
+    provider, client = _deepseek_with(
+        monkeypatch, [_fake_completion("{\"summary\": {", "length"), _fake_completion(good)]
+    )
+    assert provider.analyze(_two_speaker_input()) == {"ok": True}
+    assert len(client.calls) == 2
+    assert "更紧凑" not in client.calls[0]["messages"][1]["content"]
+    assert "更紧凑" in client.calls[1]["messages"][1]["content"]
+
+
+def test_retries_on_empty_content(monkeypatch):
+    # DeepSeek occasionally returns empty content in json_object mode.
+    provider, client = _deepseek_with(monkeypatch, [_fake_completion(""), _fake_completion('{"ok": 1}')])
+    assert provider.analyze(_two_speaker_input()) == {"ok": 1}
+    assert len(client.calls) == 2
+
+
+def test_truncation_error_names_the_real_cause_and_the_fix(monkeypatch):
+    provider, _ = _deepseek_with(
+        monkeypatch, [_fake_completion("{", "length"), _fake_completion("{", "length")]
+    )
+    with pytest.raises(RuntimeError) as excinfo:
+        provider.analyze(_two_speaker_input())
+    message = str(excinfo.value)
+    assert "output budget" in message          # not a misleading "invalid JSON"
+    assert "DEEPSEEK_MAX_TOKENS" in message    # and it says what to do about it
+
+
+def test_reasoning_can_be_disabled_to_free_the_budget(monkeypatch):
+    monkeypatch.setattr(config, "DEEPSEEK_REASONING", "off")
+    provider, client = _deepseek_with(monkeypatch, [_fake_completion('{"ok": 1}')])
+    provider.analyze(_two_speaker_input())
+    assert client.calls[0]["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
+def test_reasoning_left_alone_by_default(monkeypatch):
+    monkeypatch.setattr(config, "DEEPSEEK_REASONING", "default")
+    provider, client = _deepseek_with(monkeypatch, [_fake_completion('{"ok": 1}')])
+    provider.analyze(_two_speaker_input())
+    assert "extra_body" not in client.calls[0]
+
+
+# --- evidence quotes: keep re-punctuated ones, drop rewritten ones ---------
+class _StubProvider:
+    def __init__(self, quote):
+        self._quote = quote
+
+    def analyze(self, data):
+        out = MockProvider().analyze(data)
+        out["speakerAnalyses"][0]["evidenceQuotes"] = [self._quote]
+        out["misalignments"][0]["evidenceQuotes"] = [self._quote]
+        return out
+
+
+def test_repunctuated_quote_is_kept():
+    # Models re-punctuate speech constantly; that is not a fabricated quote.
+    data = _two_speaker_input()
+    original = data.transcript[0].text
+    result = analyze(data, provider=_StubProvider(original.replace("，", " ").rstrip("。")))
+    assert result.speakerAnalyses[0].evidenceQuotes  # survived
+    assert not any("已移除" in n for n in result.qualityNotes)
+
+
+def test_rewritten_quote_is_dropped_and_reported():
+    data = _two_speaker_input()
+    result = analyze(data, provider=_StubProvider("这句话根本不在转录里，是模型自己编的。"))
+    assert result.speakerAnalyses[0].evidenceQuotes == []
+    assert result.misalignments[0].evidenceQuotes == []
+    assert any("已移除" in n for n in result.qualityNotes)

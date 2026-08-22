@@ -21,3 +21,7 @@ commands:                    # the review flow runs EXACTLY these
   test:    poetry run pytest -q
   lint:    poetry run ruff check .
   security: poetry run bandit -q -r api
+
+fleet:
+  register: true             # 请平台把本 agent 加入 members.yaml（军团清单）；
+                             # 平台侧执行，开出的 PR 由管理员合并后才生效
