@@ -6,15 +6,15 @@
 # your own, and edit any values below that should differ for your agent.
 
 apiVersion: v1
-profile: python-mcp
+profile: python-mcp          # selects behavior from the platform-owned library
 
 toolchain:
   language: python
-  packageManager: poetry
+  packageManager: poetry     # pip | poetry | uv   (the field Scenario B flips)
 
 paths:
-  api: ./api
-  mcp: ./mcp_server          # runnable MCP server (stdio) wrapping your logic
+  api: ./api                 # business logic       (the fields Scenario A flips)
+  mcp: ./mcp_server          # runnable MCP server (stdio) wrapping /api
 
 commands:                    # the review flow runs EXACTLY these
   install: poetry install --no-root
@@ -22,9 +22,6 @@ commands:                    # the review flow runs EXACTLY these
   lint:    poetry run ruff check .
   security: poetry run bandit -q -r api
 
-# Platform-membership intent (RFC 001 §10). true = on your first push to GitHub,
-# the platform opens a members.yaml PR for you (an admin merges — nothing is
-# automatic beyond that). Flip anytime; the next push acts on the new value.
-# 中文：true 表示请平台把本 agent 加入 members.yaml（军团清单），仍需管理员合并。
 fleet:
-  register: true
+  register: true             # 请平台把本 agent 加入 members.yaml（军团清单）；
+                             # 平台侧执行，开出的 PR 由管理员合并后才生效

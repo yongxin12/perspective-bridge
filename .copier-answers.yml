@@ -1,12 +1,11 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY.
 # This records which agent-template version this repo was generated from,
 # so `copier update` can pull future changes as a 3-way merge.
-_commit: v0.0.27
+_commit: v0.0.17
 _src_path: gh:turingplanet/agent-template
-adopt_mode: false
 author_email: rz@turingplanet.org
 author_name: RZ
 description: 会议观点转译 MCP：把带说话人标记的会议转写，转成帮助各方互相理解的中立双向转译
 project_name: perspective-bridge
 project_slug: perspective-bridge
-register_in_fleet: true
+register_in_fleet: false
